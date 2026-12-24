@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jamesondh/chimera-vocal-synth
-          ref: 7c0f722e6a375f0acae543364565741d58c100c9
+          ref: b2e681c3b48f18f7c9ed67e2bd08e8f8539f8160
           path: upstream
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-dotnet@v4
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jamesondh/chimera-vocal-synth
-          ref: 7c0f722e6a375f0acae543364565741d58c100c9
+          ref: b2e681c3b48f18f7c9ed67e2bd08e8f8539f8160
           path: upstream
       - uses: actions/setup-dotnet@v4
         with:

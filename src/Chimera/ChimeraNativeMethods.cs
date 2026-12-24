@@ -68,6 +68,10 @@ internal static unsafe partial class ChimeraNativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial double EngineSchedule(nint engine, nuint count, double lead, uint replace);
 
+    [LibraryImport(LibraryName, EntryPoint = "engine_score_room")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial nuint EngineScoreRoom(nint engine);
+
     [LibraryImport(LibraryName, EntryPoint = "engine_render")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial nint EngineRender(nint engine, nuint frames);

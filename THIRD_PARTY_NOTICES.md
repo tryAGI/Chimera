@@ -2,7 +2,7 @@
 
 This NuGet package bundles native builds of
 [CHIMERA](https://github.com/jamesondh/chimera-vocal-synth)
-at upstream revision `7c0f722e6a375f0acae543364565741d58c100c9`.
+at upstream revision `b2e681c3b48f18f7c9ed67e2bd08e8f8539f8160`.
 
 CHIMERA is copyrighted by Jameson Hodge and licensed under MIT; see
 `licenses/CHIMERA-LICENSE` included in the package.

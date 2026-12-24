@@ -72,6 +72,43 @@ public sealed class ChimeraStreamingTests
         Assert.That(chunks[0].SampleRate, Is.EqualTo(48_000));
     }
 
+    [TestCase(ChimeraLanguage.Spanish, "Hola, ¿cómo estás?")]
+    [TestCase(ChimeraLanguage.Finnish, "Hyvää päivää.")]
+    [TestCase(ChimeraLanguage.Turkish, "Merhaba dünya.")]
+    public async Task ASpellingBasedLanguageSpeaksWithoutADictionary(ChimeraLanguage language, string text)
+    {
+        _ = NewClient();
+        var chunks = await CollectAsync(new ChimeraStreamingClient().StreamTextAsync(text, language));
+        Assert.That(chunks.Any(c => c.Pcm16.Any(b => b != 0)), Is.True);
+    }
+
+    [TestCase("es", "sol")]
+    [TestCase("fi", "yö")]
+    public async Task LyricsCanSingInTheNewLanguages(string language, string lyrics)
+    {
+        _ = NewClient();
+        var chunks = await CollectAsync(new ChimeraStreamingClient().StreamNotesAsync(
+            $$"""{"bpm":120,"lang":"{{language}}","lyrics":"{{lyrics}}","notes":[[60,1]]}"""));
+        Assert.That(chunks.Any(c => c.Pcm16.Any(b => b != 0)), Is.True);
+    }
+
+    [Test]
+    public async Task ATextLongerThanOneScheduleCallIsSpokenToItsEnd()
+    {
+        _ = NewClient();
+        var client = new ChimeraStreamingClient(new ChimeraStreamingOptions { MaxDuration = TimeSpan.FromMinutes(20) });
+        // About 30 gestures a sentence: more than the 4000 that one native call takes.
+        var text = string.Concat(Enumerable.Repeat("Hola, ¿cómo estás? ", 140));
+        var last = new List<ChimeraPcmChunk>();
+        await foreach (var chunk in client.StreamTextAsync(text, ChimeraLanguage.Spanish))
+        {
+            last.Add(chunk);
+            if (last.Count > 100) last.RemoveAt(0);
+        }
+        Assert.That(last[^1].FirstFrame, Is.GreaterThan(48_000 * 60));
+        Assert.That(last.Any(c => c.Pcm16.Any(b => b != 0)), Is.True, "The last two seconds should still speak.");
+    }
+
     [Test]
     public async Task RussianLyricsCanSingWithoutEnglishDictionary()
     {

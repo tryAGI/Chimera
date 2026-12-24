@@ -51,11 +51,16 @@ Both use the native Russian frontend without the English dictionary. Explicitly
 mark ambiguous stress with U+0301 (combining acute). This first speech path uses
 the Russian singing frontend, so unstressed vowel reduction is approximate.
 
+**Spanish, Finnish and Turkish:** `StreamTextAsync("Hola, ¿cómo estás?", ChimeraLanguage.Spanish)`
+reads text by the language's own spelling rules and needs no dictionary. Spanish has
+`Neutral`, `Rioplatense` and `Castilian` pronunciations. For sung lyrics set `"lang"` to
+`es`, `fi` or `tr` in the notes JSON (and `"dialect"` to `neutro`, `rioplatense` or `castellano`).
+
 **English dictionary:** `StreamTextAsync` requires a local CMU dictionary (text or gzip). The package does not redistribute dictionary data. IPA rendering and singing from explicit `syllables` work without this dictionary. Use `StreamRussianTextAsync` for Russian prose, not the English G2P frontend.
 
 ## Native binaries and NuGet
 
-The CI pipeline compiles upstream Rust revision `7c0f722e6a375f0acae543364565741d58c100c9` into platform-native `chimera_wasm` C ABI libraries and assembles a single multi-RID `tryAGI.Chimera` NuGet artifact:
+The CI pipeline compiles upstream Rust revision `b2e681c3b48f18f7c9ed67e2bd08e8f8539f8160` into platform-native `chimera_wasm` C ABI libraries and assembles a single multi-RID `tryAGI.Chimera` NuGet artifact:
 
 | Runtime | Native library |
 |---|---|

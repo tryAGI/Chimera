@@ -21,6 +21,24 @@ public sealed class ChimeraStreamingOptions
     public string? EnglishDictionaryPath { get; init; }
 }
 
+/// <summary>A Latin-script language with a built-in reader in the engine.</summary>
+public enum ChimeraLanguage
+{
+    English,
+    Turkish,
+    Spanish,
+    Finnish,
+}
+
+/// <summary>Pronunciation presets of the engine's Spanish reader.</summary>
+public enum ChimeraSpanishDialect
+{
+    /// <summary>Neutral Latin American Spanish.</summary>
+    Neutral,
+    Rioplatense,
+    Castilian,
+}
+
 /// <summary>A PCM16 little-endian mono block, copied from the native DSP engine.</summary>
 public sealed record ChimeraPcmChunk(byte[] Pcm16, int SampleRate, long FirstFrame, TimeSpan ElapsedSinceRequest);
 
@@ -32,7 +50,8 @@ public sealed class ChimeraStreamingClient
 {
     private const int SampleRate = 48_000;
     private const int RecordSize = 272;
-    private const int MaxGestures = 4000;
+    // One engine_schedule call reads at most this many records; a longer plan goes in pieces.
+    private const int MaxGesturesPerCall = 4000;
     private const int MaxRenderFrames = 4096;
 
     private static readonly string[] ControlNames =
@@ -94,6 +113,25 @@ public sealed class ChimeraStreamingClient
     }
 
     /// <summary>
+    /// Stream text in one of the engine's Latin-script languages. English needs the CMU dictionary;
+    /// Spanish, Finnish and Turkish are read by their spelling rules and need no data.
+    /// The dialect applies to Spanish only; other languages ignore it.
+    /// </summary>
+    public IAsyncEnumerable<ChimeraPcmChunk> StreamTextAsync(
+        string text,
+        ChimeraLanguage language,
+        ChimeraVoice voice = ChimeraVoice.Male,
+        ChimeraSpanishDialect spanishDialect = ChimeraSpanishDialect.Neutral,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        _ = GetLanguageCode(language);
+        _ = GetDialectName(spanishDialect);
+        if (language == ChimeraLanguage.English) RequireDictionary();
+        return StreamAsync(() => PlanText(text, voice, language, spanishDialect), voice, cancellationToken);
+    }
+
+    /// <summary>
     /// Stream Russian Cyrillic text using CHIMERA's built-in Russian phonetic frontend.
     /// Does not require an English dictionary. Mark ambiguous stress with combining acute.
     /// </summary>
@@ -142,9 +180,7 @@ public sealed class ChimeraStreamingClient
         {
             var body = GetBody(voice);
             ChimeraNativeMethods.EngineSetBody(native, body.Female, body.Child);
-            var records = EncodeGestures(plan.Gestures);
-            Marshal.Copy(records, 0, ChimeraNativeMethods.EngineRecords(native), records.Length);
-            ChimeraNativeMethods.EngineSchedule(native, (nuint)plan.Gestures.Count, 0.0, 1);
+            Schedule(native, plan.Gestures);
 
             long totalFrames = (long)Math.Ceiling((plan.EndSeconds + 0.3) * SampleRate);
             var floatBuffer = new float[_options.FramesPerChunk];
@@ -180,6 +216,24 @@ public sealed class ChimeraStreamingClient
         }
     }
 
+    /// <summary>
+    /// Schedule the whole plan before the first block is rendered. The voice clock does not move between
+    /// the calls, so every piece lands at the same offset; only the first replaces what was there.
+    /// </summary>
+    private static void Schedule(nint native, JsonArray gestures)
+    {
+        for (var first = 0; first < gestures.Count;)
+        {
+            var count = Math.Min(MaxGesturesPerCall, gestures.Count - first);
+            if (first > 0 && ChimeraNativeMethods.EngineScoreRoom(native) < (nuint)count)
+                throw new ChimeraException("CHIMERA plan is longer than the engine's score.");
+            var records = EncodeGestures(gestures, first, count);
+            Marshal.Copy(records, 0, ChimeraNativeMethods.EngineRecords(native), records.Length);
+            ChimeraNativeMethods.EngineSchedule(native, (nuint)count, 0.0, first == 0 ? 1u : 0u);
+            first += count;
+        }
+    }
+
     private NativePlan PlanIpa(string ipa, ChimeraVoice voice)
     {
         var segments = Call(new JsonObject { ["fn"] = "tokenizeIpa", ["text"] = ipa });
@@ -191,10 +245,20 @@ public sealed class ChimeraStreamingClient
         }));
     }
 
-    private NativePlan PlanText(string text, ChimeraVoice voice)
+    private NativePlan PlanText(
+        string text,
+        ChimeraVoice voice,
+        ChimeraLanguage language = ChimeraLanguage.English,
+        ChimeraSpanishDialect dialect = ChimeraSpanishDialect.Neutral)
     {
-        EnsureDictionaryLoaded();
-        var phrases = Call(new JsonObject { ["fn"] = "g2pPhrases", ["text"] = text });
+        if (language == ChimeraLanguage.English) EnsureDictionaryLoaded();
+        var phrases = Call(new JsonObject
+        {
+            ["fn"] = "g2pPhrases",
+            ["text"] = text,
+            ["lang"] = GetLanguageCode(language),
+            ["dialect"] = GetDialectName(dialect),
+        });
         return ParsePlan(Call(new JsonObject
         {
             ["fn"] = "planPhrases",
@@ -270,13 +334,13 @@ public sealed class ChimeraStreamingClient
             var lyrics = input["lyrics"]?.GetValue<string>()
                 ?? throw new ArgumentException("Notes require lyrics or syllables.", nameof(json));
             var language = input["lang"]?.GetValue<string>()?.ToLowerInvariant() ?? "en";
-            if (language is not ("en" or "ru" or "tr"))
-                throw new ArgumentException("Lyrics language must be en, ru, or tr.", nameof(json));
+            if (language is not ("en" or "ru" or "tr" or "es" or "fi"))
+                throw new ArgumentException("Lyrics language must be en, ru, tr, es, or fi.", nameof(json));
             if (language == "ru" && !ContainsRussianLetters(lyrics))
                 throw new ArgumentException("Russian lyrics require Cyrillic text.", nameof(json));
 
             // The native frontend auto-detects Cyrillic; lang selects the
-            // Latin-script tokenizer only (English or Turkish).
+            // Latin-script tokenizer only (English, Turkish, Spanish or Finnish).
             if (language == "en" && !ContainsRussianLetters(lyrics))
                 EnsureDictionaryLoaded();
 
@@ -284,7 +348,8 @@ public sealed class ChimeraStreamingClient
             {
                 ["fn"] = "lyricsToSyllables",
                 ["text"] = lyrics,
-                ["lang"] = language == "tr" ? "tr" : "en",
+                ["lang"] = language == "ru" ? "en" : language,
+                ["dialect"] = input["dialect"]?.DeepClone(),
             }) as JsonArray ?? throw new ChimeraException("CHIMERA produced invalid sung syllables.");
         }
 
@@ -368,11 +433,10 @@ public sealed class ChimeraStreamingClient
         {
             throw new ChimeraException("CHIMERA plan is empty or exceeds the configured maximum duration.");
         }
-        if (plan.Gestures.Count is < 1 or > MaxGestures)
+        if (plan.Gestures.Count == 0)
         {
-            throw new ChimeraException("CHIMERA plan gesture count is out of range.");
+            throw new ChimeraException("CHIMERA plan has no gestures.");
         }
-
     }
 
     private static void EnsureAbiCompatible()
@@ -451,12 +515,12 @@ public sealed class ChimeraStreamingClient
         return new NativePlan(gestures, plan["end"]!.GetValue<double>());
     }
 
-    private static byte[] EncodeGestures(JsonArray gestures)
+    private static byte[] EncodeGestures(JsonArray gestures, int first, int count)
     {
-        var bytes = new byte[gestures.Count * RecordSize];
-        for (var i = 0; i < gestures.Count; i++)
+        var bytes = new byte[count * RecordSize];
+        for (var i = 0; i < count; i++)
         {
-            var gesture = gestures[i] as JsonObject
+            var gesture = gestures[first + i] as JsonObject
                 ?? throw new ChimeraException("CHIMERA returned an invalid gesture.");
             var record = bytes.AsSpan(i * RecordSize, RecordSize);
             WriteDouble(record, 0, GetNumber(gesture, "t0"));
@@ -488,6 +552,23 @@ public sealed class ChimeraStreamingClient
         ChimeraVoice.Female => ("female", 1, 0),
         ChimeraVoice.Child => ("child", 0, 1),
         _ => throw new ArgumentOutOfRangeException(nameof(voice)),
+    };
+
+    private static string GetLanguageCode(ChimeraLanguage language) => language switch
+    {
+        ChimeraLanguage.English => "en",
+        ChimeraLanguage.Turkish => "tr",
+        ChimeraLanguage.Spanish => "es",
+        ChimeraLanguage.Finnish => "fi",
+        _ => throw new ArgumentOutOfRangeException(nameof(language)),
+    };
+
+    private static string GetDialectName(ChimeraSpanishDialect dialect) => dialect switch
+    {
+        ChimeraSpanishDialect.Neutral => "neutro",
+        ChimeraSpanishDialect.Rioplatense => "rioplatense",
+        ChimeraSpanishDialect.Castilian => "castellano",
+        _ => throw new ArgumentOutOfRangeException(nameof(dialect)),
     };
 
     private sealed record NativePlan(JsonArray Gestures, double EndSeconds);
